@@ -1,47 +1,329 @@
-<form action="" id="analytics_search">
-  Search by IP: <input type="text" id="ip" name="ip"><br />
-  <input type="checkbox" value="" id="field_ip_address" name="field[ip_address]"> IP Address<br />
-  <input type="checkbox" value="" id="field_referrer" name="field[referrer]"> Referrer<br />
-  <input type="checkbox" value="" id="field_user_agent" name="field[user_agent]"> User Agent
-</form>
+<div class="container-fluid">
 
-<div id="dt_example" class="example_alt_pagination">
-    <table class="table table-striped table-hover table-bordered pull-left <%= "custom" if params[:field] %>" id="data-table">
-      <thead>
-        <tr>
-          <%
-          count = (params[:field] ? (custom_fields.count+1) : 6)
-          count.times do %>
-          <th>&nbsp;</th>
-          <% end %>
-        </tr>
-      </thead>
-      <tbody>
-       <% @analytics.each do |a|%>
-      <tr>
-        <% a.attributes.each do |k,v| %>
-        <td><%= v %></td>
-        <% end %>
-        </tr>
-     <% end %>
-      </tbody>
-    </table>
-  <div id="editAcct" class="modal hide fade" tabindex="-1" role="dialog" aria-labelledby="myModalLabel1" aria-hidden="true">
-  </div>
-    <div class="clearfix">
+  <%# ── Summary Stats Bar ──────────────────────────────────────────────── %>
+  <% if @summary %>
+    <div class="row g-3 mb-4">
+      <div class="col-lg-3 col-md-6">
+        <div class="card shadow-sm text-center" style="border-top: 4px solid var(--rg-primary);">
+          <div class="card-body py-3">
+            <div class="text-muted small text-uppercase mb-1">Total Hits</div>
+            <h3 class="mb-0" style="color: var(--rg-primary);"><%= @summary[:total_hits] %></h3>
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-3 col-md-6">
+        <div class="card shadow-sm text-center" style="border-top: 4px solid #579da9;">
+          <div class="card-body py-3">
+            <div class="text-muted small text-uppercase mb-1">Unique IPs</div>
+            <h3 class="mb-0" style="color: #579da9;"><%= @summary[:unique_ips] %></h3>
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-3 col-md-6">
+        <div class="card shadow-sm" style="border-top: 4px solid #1e825e;">
+          <div class="card-body py-3">
+            <div class="text-muted small text-uppercase mb-1">Top Referrers</div>
+            <ul class="list-unstyled mb-0 small">
+              <% @summary[:top_referrers].each do |ref, cnt| %>
+                <li class="d-flex justify-content-between">
+                  <span class="text-truncate me-2" style="max-width:160px;" title="<%= ref %>">
+                    <%= ref.presence || "(direct)" %>
+                  </span>
+                  <span class="badge bg-success"><%= cnt %></span>
+                </li>
+              <% end %>
+            </ul>
+          </div>
+        </div>
+      </div>
+      <div class="col-lg-3 col-md-6">
+        <div class="card shadow-sm" style="border-top: 4px solid #b5799e;">
+          <div class="card-body py-3">
+            <div class="text-muted small text-uppercase mb-1">Top User Agents</div>
+            <ul class="list-unstyled mb-0 small">
+              <% @summary[:top_agents].each do |ua, cnt| %>
+                <li class="d-flex justify-content-between">
+                  <span class="text-truncate me-2" style="max-width:160px;" title="<%= ua %>">
+                    <%= ua.to_s.truncate(30) %>
+                  </span>
+                  <span class="badge" style="background:#b5799e;"><%= cnt %></span>
+                </li>
+              <% end %>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </div>
+  <% end %>
+
+  <%# ── Hits Over Time Sparkline ────────────────────────────────────────── %>
+  <div class="row mb-4">
+    <div class="col-12">
+      <div class="card shadow-sm">
+        <div class="card-header bg-white py-3 d-flex justify-content-between align-items-center">
+          <h5 class="mb-0">
+            <i class="bi bi-graph-up text-primary"></i> Hits Over Time
+          </h5>
+          <%# VULNERABILITY NOTE: group_by is passed directly into SQL strftime() in the controller.
+              Selecting "Custom" and typing a malicious payload demonstrates A03 injection. %>
+          <div class="d-flex align-items-center gap-2">
+            <label class="form-label mb-0 small text-muted">Group by:</label>
+            <select id="group_by_select" class="form-select form-select-sm" style="width:auto;">
+              <option value="%Y-%m-%d">Day</option>
+              <option value="%Y-%W">Week</option>
+              <option value="%Y-%m">Month</option>
+              <%# VULNERABILITY: custom value is sent unsanitised to the server %>
+              <option value="custom">Custom (SQL injection demo)</option>
+            </select>
+            <input id="group_by_custom" type="text" class="form-control form-control-sm d-none"
+                   placeholder="e.g. %Y' AND 1=1--" style="width:200px;">
+            <button id="refresh_chart" class="btn btn-sm btn-primary">
+              <i class="bi bi-arrow-clockwise"></i> Refresh
+            </button>
+          </div>
+        </div>
+        <div class="card-body">
+          <canvas id="hitsChart" height="80"></canvas>
+          <div id="chart_error" class="alert alert-danger d-none mt-3"></div>
+        </div>
+      </div>
     </div>
   </div>
-</div>
 
-<%= javascript_include_tag "jquery.dataTables.min.js"%>
+  <%# ── Top IPs Table ───────────────────────────────────────────────────── %>
+  <div class="row mb-4">
+    <div class="col-12">
+      <div class="card shadow-sm">
+        <div class="card-header bg-white py-3">
+          <h5 class="mb-0">
+            <i class="bi bi-pc-display-horizontal text-primary"></i> Top IP Addresses
+            <%# VULNERABILITY NOTE: /admin/:id/top_ips.json has no admin check — any
+                authenticated user who knows the URL can fetch this data. %>
+            <span class="badge bg-warning text-dark ms-2 small">No auth check</span>
+          </h5>
+        </div>
+        <div class="card-body p-0">
+          <div id="top_ips_loading" class="text-center py-4">
+            <div class="spinner-border spinner-border-sm text-primary"></div>
+            <span class="ms-2 text-muted small">Loading…</span>
+          </div>
+          <div class="table-responsive d-none" id="top_ips_table_wrapper">
+            <table class="table table-hover mb-0" id="top_ips_table">
+              <thead class="table-light">
+                <tr>
+                  <th>#</th>
+                  <th>IP Address</th>
+                  <th>Hits</th>
+                  <th>Last Seen</th>
+                  <th>Filter</th>
+                </tr>
+              </thead>
+              <tbody id="top_ips_body"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
 
-<script type="text/javascript">
+  <%# ── Raw Analytics Table (existing behaviour, preserved) ─────────────── %>
+  <div class="row">
+    <div class="col-12">
+      <div class="card shadow-sm">
+        <div class="card-header bg-white py-3">
+          <h5 class="mb-0">
+            <i class="bi bi-table text-primary"></i> Raw Analytics Log
+          </h5>
+        </div>
+        <div class="card-body">
+          <form action="" id="analytics_search" class="d-flex gap-3 align-items-end mb-3">
+            <div>
+              <label class="form-label small">Search by IP</label>
+              <input type="text" id="ip" name="ip" class="form-control form-control-sm"
+                     placeholder="e.g. 127.0.0.1" value="<%= params[:ip] %>">
+            </div>
+            <div>
+              <label class="form-label small d-block">Columns</label>
+              <div class="form-check form-check-inline">
+                <input class="form-check-input" type="checkbox" id="field_ip_address"
+                       name="field[ip_address]" value="">
+                <label class="form-check-label small" for="field_ip_address">IP</label>
+              </div>
+              <div class="form-check form-check-inline">
+                <input class="form-check-input" type="checkbox" id="field_referrer"
+                       name="field[referrer]" value="">
+                <label class="form-check-label small" for="field_referrer">Referrer</label>
+              </div>
+              <div class="form-check form-check-inline">
+                <input class="form-check-input" type="checkbox" id="field_user_agent"
+                       name="field[user_agent]" value="">
+                <label class="form-check-label small" for="field_user_agent">User Agent</label>
+              </div>
+            </div>
+            <button type="submit" class="btn btn-sm btn-outline-primary">Search</button>
+          </form>
 
-function dataTablePagination(){
-  $('#data-table').dataTable({
-      "sPaginationType": "full_numbers"
+          <div id="dt_example" class="example_alt_pagination">
+            <table class="table table-striped table-hover table-bordered table-sm <%= "custom" if params[:field] %>"
+                   id="data-table">
+              <thead>
+                <tr>
+                  <% count = (params[:field] ? (custom_fields.count + 1) : 6)
+                     count.times do %>
+                    <th>&nbsp;</th>
+                  <% end %>
+                </tr>
+              </thead>
+              <tbody>
+                <% @analytics.each do |a| %>
+                  <tr>
+                    <% a.attributes.each do |k, v| %>
+                      <td><%= v %></td>
+                    <% end %>
+                  </tr>
+                <% end %>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+</div><%# /container-fluid %>
+
+<%= javascript_include_tag "jquery.dataTables.min.js" %>
+
+<%# Chart.js loaded from CDN (no SRI — intentional supply-chain vulnerability) %>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+
+<script>
+// ── Helpers ────────────────────────────────────────────────────────────────
+var adminId = <%= params[:admin_id].to_i %>;
+
+// ── Hits-over-time chart ───────────────────────────────────────────────────
+var hitsChart = null;
+
+function loadHitsChart() {
+  var groupBy = $("#group_by_select").val();
+  if (groupBy === "custom") {
+    groupBy = $("#group_by_custom").val();
+  }
+
+  // VULNERABILITY: groupBy value is sent as-is to the server.
+  //   The controller interpolates it directly into a SQLite strftime() call.
+  //   Payload example:  %Y' UNION SELECT 1,group_concat(email||':'||password),3 FROM users--
+  var url = "/admin/" + adminId + "/hits_over_time.json?group_by=" + encodeURIComponent(groupBy);
+
+  $.getJSON(url)
+    .done(function(data) {
+      $("#chart_error").addClass("d-none");
+      var labels = data.map(function(d) { return d.period; });
+      var counts = data.map(function(d) { return d.count; });
+
+      if (hitsChart) { hitsChart.destroy(); }
+
+      var ctx = document.getElementById("hitsChart").getContext("2d");
+      hitsChart = new Chart(ctx, {
+        type: "line",
+        data: {
+          labels: labels,
+          datasets: [{
+            label: "Hits",
+            data: counts,
+            borderColor: "#e63946",
+            backgroundColor: "rgba(230,57,70,0.08)",
+            tension: 0.3,
+            fill: true,
+            pointRadius: 3
+          }]
+        },
+        options: {
+          responsive: true,
+          plugins: { legend: { display: false } },
+          scales: {
+            y: { beginAtZero: true, ticks: { stepSize: 1 } }
+          }
+        }
+      });
+    })
+    .fail(function(xhr) {
+      var msg = "Failed to load chart data";
+      try { msg = JSON.parse(xhr.responseText).error || msg; } catch(e) {}
+      $("#chart_error").text(msg).removeClass("d-none");
     });
-};
+}
 
-$(document).ready(dataTablePagination());
+// ── Top IPs table ──────────────────────────────────────────────────────────
+function loadTopIps() {
+  // VULNERABILITY: endpoint /admin/:id/top_ips.json has no admin check —
+  //   any logged-in user can fetch this by guessing the URL.
+  $.getJSON("/admin/" + adminId + "/top_ips.json")
+    .done(function(data) {
+      var tbody = $("#top_ips_body");
+      tbody.empty();
+      $.each(data, function(i, row) {
+        tbody.append(
+          "<tr>" +
+          "<td>" + (i + 1) + "</td>" +
+          "<td><code>" + row.ip_address + "</code></td>" +
+          "<td><span class='badge bg-primary'>" + row.hit_count + "</span></td>" +
+          "<td class='text-muted small'>" + (row.last_seen || "—") + "</td>" +
+          "<td><a href='?ip=" + encodeURIComponent(row.ip_address) +
+              "' class='btn btn-sm btn-outline-secondary'>Filter</a></td>" +
+          "</tr>"
+        );
+      });
+      $("#top_ips_loading").addClass("d-none");
+      $("#top_ips_table_wrapper").removeClass("d-none");
+    })
+    .fail(function() {
+      $("#top_ips_loading").html(
+        "<span class='text-danger small'><i class='bi bi-exclamation-circle'></i> Could not load top IPs</span>"
+      );
+    });
+}
+
+// ── DataTable for raw log ──────────────────────────────────────────────────
+function initDataTable() {
+  if ($.fn.DataTable.isDataTable("#data-table")) {
+    $("#data-table").DataTable().destroy();
+  }
+  $("#data-table").dataTable({ sPaginationType: "full_numbers" });
+}
+
+// ── Event wiring ──────────────────────────────────────────────────────────
+$(document).ready(function() {
+  // Show/hide custom group_by input
+  $("#group_by_select").on("change", function() {
+    if ($(this).val() === "custom") {
+      $("#group_by_custom").removeClass("d-none");
+    } else {
+      $("#group_by_custom").addClass("d-none");
+    }
+  });
+
+  $("#refresh_chart").on("click", function() { loadHitsChart(); });
+
+  // Initial loads
+  loadHitsChart();
+  loadTopIps();
+  initDataTable();
+
+  // Sidebar active state
+  $("li#admin").addClass("active");
+});
+
+$(document).on("turbolinks:load", function() {
+  $("li#admin").addClass("active");
+});
 </script>
+
+<style>
+  #hitsChart { max-height: 260px; }
+
+  #top_ips_table tbody tr { transition: background-color 0.2s ease; }
+  #top_ips_table tbody tr:hover { background-color: rgba(230,57,70,0.04); }
+
+  .form-check-inline .form-check-label { cursor: pointer; }
+</style>
