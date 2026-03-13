@@ -1,0 +1,114 @@
+<%# VULNERABILITY: This page shows ANY user's profile without authorization check %>
+<%# Demonstrates Insecure Direct Object Reference (IDOR) %>
+<div class="container-fluid">
+  <div class="row">
+    <div class="col-lg-8 mx-auto">
+
+      <!-- Back link -->
+      <div class="mb-3">
+        <%= link_to employee_directory_index_path, class: "btn btn-sm btn-outline-secondary" do %>
+          <i class="bi bi-arrow-left"></i> Back to Directory
+        <% end %>
+        <%= link_to vcard_employee_directory_path(@employee.id), class: "btn btn-sm btn-outline-secondary ms-2" do %>
+          <i class="bi bi-download"></i> Download vCard
+        <% end %>
+      </div>
+
+      <!-- IDOR Warning -->
+      <div class="alert alert-danger mb-4 small" role="alert">
+        <i class="bi bi-shield-x me-1"></i>
+        <strong>IDOR Vulnerability:</strong> You are viewing user ID <code><%= @employee.id %></code>.
+        Try changing the ID in the URL to view other employees' profiles — including their salary and date of birth.
+      </div>
+
+      <div class="card shadow-sm">
+        <!-- Profile Header -->
+        <div class="card-body p-0">
+          <div class="profile-header p-4 text-center">
+            <div class="employee-avatar mx-auto mb-3" style="width: 96px; height: 96px; border-radius: 50%; background: linear-gradient(135deg, var(--rg-secondary), var(--rg-secondary-dark)); display: flex; align-items: center; justify-content: center; box-shadow: 0 6px 20px rgba(69,123,157,0.35);">
+              <span style="font-size: 2rem; font-weight: 700; color: white;">
+                <%= @employee.first_name[0].upcase %><%= @employee.last_name[0]&.upcase %>
+              </span>
+            </div>
+            <h3 class="mb-1"><%= @employee.full_name %></h3>
+            <p class="text-muted mb-0">
+              <i class="bi bi-envelope me-1"></i><%= @employee.email %>
+            </p>
+          </div>
+
+          <hr class="my-0">
+
+          <!-- Details -->
+          <div class="p-4">
+            <div class="row g-4">
+              <!-- Work Info -->
+              <div class="col-md-6">
+                <h6 class="text-uppercase text-muted small fw-bold mb-3">
+                  <i class="bi bi-briefcase me-1"></i>Work Information
+                </h6>
+                <% if @employee.work_info %>
+                  <dl class="row">
+                    <dt class="col-5 small text-muted">Income</dt>
+                    <dd class="col-7 small"><%= @employee.work_info.income %></dd>
+
+                    <dt class="col-5 small text-muted">Bonus</dt>
+                    <dd class="col-7 small"><%= @employee.work_info.bonuses %></dd>
+
+                    <dt class="col-5 small text-muted">Years w/ MetaCorp</dt>
+                    <dd class="col-7 small"><%= @employee.work_info.years_worked %></dd>
+
+                    <%# VULNERABILITY: Exposes SSN and DoB of any employee (sensitive data exposure) %>
+                    <dt class="col-5 small text-muted">Date of Birth</dt>
+                    <dd class="col-7 small"><%= @employee.work_info.DoB %></dd>
+
+                    <dt class="col-5 small text-muted">SSN</dt>
+                    <dd class="col-7 small"><code><%= @employee.work_info.SSN %></code></dd>
+                  </dl>
+                <% else %>
+                  <p class="text-muted small">No work info available.</p>
+                <% end %>
+              </div>
+
+              <!-- PTO & Performance -->
+              <div class="col-md-6">
+                <h6 class="text-uppercase text-muted small fw-bold mb-3">
+                  <i class="bi bi-calendar-check me-1"></i>Leave Balance
+                </h6>
+                <% if @employee.paid_time_off %>
+                  <dl class="row">
+                    <dt class="col-7 small text-muted">PTO Remaining</dt>
+                    <dd class="col-5 small"><%= @employee.paid_time_off.pto_days_remaining %> days</dd>
+
+                    <dt class="col-7 small text-muted">Sick Days Remaining</dt>
+                    <dd class="col-5 small"><%= @employee.paid_time_off.sick_days_remaining %> days</dd>
+                  </dl>
+                <% else %>
+                  <p class="text-muted small">No PTO data available.</p>
+                <% end %>
+
+                <h6 class="text-uppercase text-muted small fw-bold mb-3 mt-4">
+                  <i class="bi bi-star me-1"></i>Performance
+                </h6>
+                <% latest_perf = @employee.performance.last %>
+                <% if latest_perf %>
+                  <p class="small mb-1">Latest score: <strong><%= latest_perf.score %>/5</strong></p>
+                  <p class="text-muted small">"<%= latest_perf.comments %>"</p>
+                <% else %>
+                  <p class="text-muted small">No performance data.</p>
+                <% end %>
+              </div>
+            </div>
+
+            <!-- Message Button -->
+            <div class="mt-4 border-top pt-3">
+              <%= link_to user_messages_path(user_id: current_user.id), class: "btn btn-primary" do %>
+                <i class="bi bi-send"></i> Send Message to <%= @employee.first_name %>
+              <% end %>
+            </div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>

@@ -1,3 +1,186 @@
+<div class="container-fluid">
+  <div class="row">
+    <!-- Thread column -->
+    <div class="col-lg-8 mx-auto">
+
+      <div class="mb-3 d-flex justify-content-between align-items-center">
+        <%= link_to user_messages_path(user_id: current_user.id), class: "btn btn-sm btn-outline-secondary" do %>
+          <i class="bi bi-arrow-left"></i> Back to Inbox
+        <% end %>
+
+        <div class="alert alert-warning mb-0 py-1 px-3 small" role="alert">
+          <i class="bi bi-shield-exclamation me-1"></i>
+          <strong>IDOR:</strong> Message ID <%= @message&.id %> visible in URL — no ownership check
+        </div>
+      </div>
+
+      <!-- Conversation Thread -->
+      <div class="card shadow-sm">
+        <div class="card-header bg-white py-3">
+          <h5 class="mb-0">
+            <i class="bi bi-chat-left-dots-fill text-primary me-2"></i>
+            Conversation with
+            <strong>
+              <% other_user_id = @message&.creator_id == current_user.id ? @message&.receiver_id : @message&.creator_id %>
+              <% other_user = User.find_by(id: other_user_id) %>
+              <%= other_user&.full_name || "Unknown" %>
+            </strong>
+          </h5>
+        </div>
+
+        <div class="card-body p-0">
+          <div class="thread-container p-3" style="max-height: 500px; overflow-y: auto;" id="thread-container">
+            <% if @thread&.any? %>
+              <% @thread.each do |msg| %>
+                <%
+                  is_mine = msg.creator_id == current_user.id
+                %>
+                <div class="message-bubble mb-3 <%= is_mine ? 'mine' : 'theirs' %>">
+                  <div class="bubble-body">
+                    <div class="bubble-meta small text-muted mb-1">
+                      <%= is_mine ? "You" : msg.creator_name %> &bull;
+                      <%= msg.created_at.strftime("%b %d at %H:%M") %>
+                      <% unless msg.read? %>
+                        <span class="badge bg-primary ms-1" style="font-size: 0.65rem;">New</span>
+                      <% end %>
+                    </div>
+                    <%# VULNERABILITY: html_safe renders unsanitized message content — XSS %>
+                    <div class="bubble-text"><%= msg.message.html_safe %></div>
+                  </div>
+                </div>
+              <% end %>
+            <% else %>
+              <!-- Fallback: show just the single message -->
+              <% if @message %>
+                <div class="message-bubble theirs mb-3">
+                  <div class="bubble-body">
+                    <div class="bubble-meta small text-muted mb-1">
+                      <%= @message.creator_name %> &bull; <%= @message.created_at.strftime("%b %d at %H:%M") %>
+                    </div>
+                    <%# VULNERABILITY: html_safe — XSS %>
+                    <div class="bubble-text"><%= @message.message.html_safe %></div>
+                  </div>
+                </div>
+              <% end %>
+            <% end %>
+          </div>
+        </div>
+
+        <!-- Reply Box -->
+        <div class="card-footer bg-white p-3" style="border-top: 1px solid #dee2e6;">
+          <div id="reply-success" class="alert alert-success d-none small py-2" role="alert">
+            <i class="bi bi-check-circle me-1"></i> Reply sent!
+          </div>
+          <div id="reply-failure" class="alert alert-danger d-none small py-2" role="alert">
+            <i class="bi bi-x-circle me-1"></i> Failed to send reply.
+          </div>
+
+          <div class="d-flex gap-2">
+            <textarea id="reply-body" class="form-control" rows="2"
+                      placeholder="Type your reply..." style="resize: none;"></textarea>
+            <button id="send-reply" class="btn btn-primary align-self-end px-4">
+              <i class="bi bi-send-fill"></i>
+            </button>
+          </div>
+          <div class="mt-1">
+            <small class="text-muted">
+              Replying to <strong><%= other_user&.full_name %></strong>
+            </small>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+</div>
+
+<script type="text/javascript">
+  var messageId = <%= @message&.id.to_i %>;
+  var messagesUrl = "<%= user_messages_path(user_id: current_user.id, format: :json) rescue '' %>";
+
+  // Scroll thread to bottom
+  var container = document.getElementById('thread-container');
+  if (container) container.scrollTop = container.scrollHeight;
+
+  // Mark as read via AJAX
+  if (messageId) {
+    $.ajax({
+      url: "<%= mark_read_user_messages_path(user_id: current_user.id, format: :json) rescue '' %>",
+      type: "POST",
+      data: { id: messageId },
+      headers: { "X-CSRF-Token": $("meta[name='csrf-token']").attr("content") }
+    });
+  }
+
+  // Send reply
+  $('#send-reply').on('click', function() {
+    var body = $('#reply-body').val().trim();
+    if (!body) return;
+
+    $.ajax({
+      // VULNERABILITY: No CSRF token sent — CSRF protection disabled for demos
+      url: "/users/<%= current_user.id %>/messages/" + messageId + "/reply.json",
+      type: "POST",
+      data: { reply_body: body },
+      success: function(resp) {
+        if (resp.msg === 'success') {
+          $('#reply-success').removeClass('d-none');
+          $('#reply-body').val('');
+          setTimeout(function() { location.reload(); }, 1200);
+        } else {
+          $('#reply-failure').removeClass('d-none');
+        }
+      },
+      error: function() { $('#reply-failure').removeClass('d-none'); }
+    });
+  });
+
+  // Send on Ctrl+Enter
+  $('#reply-body').on('keydown', function(e) {
+    if (e.ctrlKey && e.key === 'Enter') $('#send-reply').click();
+  });
+</script>
+
+<style>
+  .thread-container {
+    background: #f8f9fa;
+    border-radius: 0.5rem;
+  }
+
+  .message-bubble {
+    display: flex;
+  }
+
+  .message-bubble.mine {
+    justify-content: flex-end;
+  }
+
+  .message-bubble.theirs {
+    justify-content: flex-start;
+  }
+
+  .bubble-body {
+    max-width: 70%;
+    padding: 0.75rem 1rem;
+    border-radius: 1rem;
+    background: white;
+    box-shadow: 0 1px 4px rgba(0,0,0,0.08);
+  }
+
+  .message-bubble.mine .bubble-body {
+    background: var(--rg-primary);
+    color: white;
+  }
+
+  .message-bubble.mine .bubble-meta {
+    color: rgba(255,255,255,0.75) !important;
+  }
+
+  .bubble-text {
+    line-height: 1.5;
+    word-wrap: break-word;
+  }
+</style>
 <div class="dashboard-wrapper">
   <div class="main-container">
     <div class="row-fluid">

@@ -70,6 +70,16 @@ Railsgoat::Application.routes.draw do
     end
   end
 
+  # For F-01
+  resources :audit_logs, only: [:index] do
+    collection { get "export" }
+  end
+  
+  # For F-02
+  resources :employee_directory, only: [:index, :show] do
+    member { get "vcard" }
+  end
+
   namespace :api, defaults: {format: "json"} do
     namespace :v1 do
       resources :users
